@@ -150,7 +150,7 @@ symbol = " "
 symbol = " "
 
 [memory_usage]
-disabled = false
+disabled = true
 symbol = "󰍛 "
 threshold = -1
 format = "$symbol[$ram]($style) "

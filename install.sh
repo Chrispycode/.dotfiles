@@ -48,3 +48,7 @@
 
 # curl https://mise.run | sh
 # mise use -g ruby node usage
+#
+# mise use -g neovim@nightly
+# ln -sf ~/.local/share/mise/installs/neovim/nightly/bin/nvim ~/.local/bin/nvim
+# ln -sf ~/.local/share/mise/installs/neovim/nightly/share/applications/org.neovim.nvim.desktop ~/.local/share/applications
