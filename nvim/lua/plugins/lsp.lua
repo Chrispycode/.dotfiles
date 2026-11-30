@@ -1,11 +1,26 @@
 -- Native LSP setup (Neovim 0.12+). No nvim-lspconfig, no mason, no conform.
--- npm-based servers are defined in nvim/package.json and installed locally.
--- Run `npm install` (or `npm ci`) in the nvim/ directory. Versions are pinned
--- in package-lock.json. Other servers (ruby-lsp via Gemfile, lua-language-server,
--- qmlls) must still be installed via system package manager / gem.
+-- The launcher selects the editor toolchain independently of the workspace.
+local config = assert(vim.uv.fs_realpath(vim.fn.stdpath('config')))
+local root = vim.fs.dirname(config)
+local mise = vim.fn.exepath('mise')
+if mise == '' then mise = vim.fn.expand('~/.local/bin/mise') end
 
-local npm_bin = function(name)
-	return vim.fs.joinpath(vim.fn.stdpath('config'), 'node_modules', '.bin', name)
+local function tool(...)
+	local args = { ... }
+	return function(dispatchers, client)
+		-- mise -C selects our config; restore the LSP workspace before exec.
+		local cmd = { mise, '-C', root, 'exec', '--', 'sh', '-c',
+			'cd "$1" && shift && exec "$@"', 'sh', client.root_dir or vim.uv.cwd() }
+		return vim.lsp.rpc.start(vim.list_extend(cmd, args), dispatchers, {
+			env = vim.tbl_extend('force', client.cmd_env or {}, {
+				MISE_AUTO_INSTALL = 'false', MISE_ACTIVATE_AGGRESSIVE = 'true',
+			}),
+		})
+	end
+end
+
+local function npm_server(name)
+	return tool(vim.fs.joinpath(config, 'node_modules', '.bin', name), '--stdio')
 end
 
 vim.diagnostic.config { virtual_text = false }
@@ -62,42 +77,19 @@ vim.api.nvim_create_autocmd('LspAttach', {
 -- Server configurations
 -- ============================================================================
 
-local global_gemfile = vim.fn.getenv('GLOBAL_GEMFILE')
-if global_gemfile == vim.NIL then global_gemfile = '' end
-
 -- ruby-lsp: https://github.com/Shopify/ruby-lsp
--- Install: gem install ruby-lsp
 vim.lsp.config('ruby_lsp', {
-	cmd = function(dispatchers, config)
-		local cmd = { 'ruby-lsp' }
-		if config and config.cmd_env and config.cmd_env.BUNDLE_GEMFILE then
-			cmd = { 'bundle', 'exec', 'ruby-lsp' }
-		end
-		return vim.lsp.rpc.start(cmd, dispatchers, {
-			cwd = config and config.root_dir and (config.cmd_cwd or config.root_dir) or nil,
-			env = config and config.cmd_env or nil,
-		})
-	end,
+	cmd = tool('bundle', 'exec', 'ruby-lsp'),
+	cmd_env = { BUNDLE_GEMFILE = root .. '/Gemfile', BUNDLE_PATH = config .. '/.bundle', BUNDLE_FROZEN = 'true' },
 	filetypes = { 'ruby', 'eruby' },
 	root_markers = { 'Gemfile.lock', '*.gemspec', 'Gemfile', '.git' },
-	cmd_env = (global_gemfile ~= '') and { BUNDLE_GEMFILE = global_gemfile } or nil,
 	init_options = { formatter = 'auto' },
-	on_new_config = function(new_config, _root_dir)
-		if global_gemfile ~= '' then
-			new_config.cmd_env = vim.tbl_extend('force', new_config.cmd_env or {},
-				{ BUNDLE_GEMFILE = global_gemfile })
-		end
-	end,
-	reuse_client = function(client, config)
-		config.cmd_cwd = config.root_dir
-		return client.name == config.name and client.config.cmd_cwd == config.cmd_cwd
-	end,
 })
 
 -- herb-language-server: https://github.com/marcoroth/herb
 -- Install: npm install (see nvim/package.json)
 vim.lsp.config('herb_ls', {
-	cmd = { npm_bin('herb-language-server'), '--stdio' },
+	cmd = npm_server('herb-language-server'),
 	filetypes = { 'html', 'eruby' },
 	root_markers = { 'Gemfile', '.git' },
 	settings = {
@@ -128,7 +120,7 @@ vim.lsp.config('qmlls', {
 -- lua-language-server: https://github.com/luals/lua-language-server
 -- Install mise use aqua:LuaLS/lua-language-server
 vim.lsp.config('lua_ls', {
-	cmd = { 'lua-language-server' },
+	cmd = tool('lua-language-server', '--logpath=' .. vim.fn.stdpath('state') .. '/luals'),
 	filetypes = { 'lua' },
 	root_markers = {
 		{ '.luarc.json', '.luarc.jsonc', '.emmyrc.json' },
@@ -145,7 +137,7 @@ vim.lsp.config('lua_ls', {
 
 -- vscode-css-language-server: https://github.com/hrsh7th/vscode-langservers-extracted
 vim.lsp.config('cssls', {
-	cmd = { npm_bin('vscode-css-language-server'), '--stdio' },
+	cmd = npm_server('vscode-css-language-server'),
 	filetypes = { 'css', 'scss', 'less' },
 	init_options = { provideFormatter = true },
 	root_markers = { 'package.json', '.git' },
@@ -158,7 +150,7 @@ vim.lsp.config('cssls', {
 
 -- typescript-language-server: https://github.com/typescript-language-server/typescript-language-server
 vim.lsp.config('ts_ls', {
-	cmd = { npm_bin('typescript-language-server'), '--stdio' },
+	cmd = npm_server('typescript-language-server'),
 	filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact' },
 	init_options = { hostInfo = 'neovim' },
 	root_markers = {
@@ -169,7 +161,7 @@ vim.lsp.config('ts_ls', {
 
 -- pyright: https://github.com/microsoft/pyright
 vim.lsp.config('pyright', {
-	cmd = { npm_bin('pyright-langserver'), '--stdio' },
+	cmd = npm_server('pyright-langserver'),
 	filetypes = { 'python' },
 	root_markers = {
 		'pyrightconfig.json', 'pyproject.toml', 'setup.py',
@@ -186,7 +178,7 @@ vim.lsp.config('pyright', {
 	},
 })
 
-vim.lsp.enable {
+local servers = {
 	'ruby_lsp',
 	'herb_ls',
 	'qmlls',
@@ -196,4 +188,5 @@ vim.lsp.enable {
 	'pyright',
 }
 
-return {}
+vim.lsp.enable(servers)
+return servers

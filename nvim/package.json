@@ -1,7 +1,7 @@
 {
   "name": "nvim-lsp-deps",
   "version": "1.0.0",
-  "description": "Language servers used by the Neovim config. Run `npm ci` to install. Versions are pinned in package-lock.json. bash-language-server, @olrtg/emmet-language-server and typescript are intentionally NOT included (supply-chain risk).",
+  "description": "Language servers used by the Neovim config. Run `npm ci` to install. Versions are pinned in package-lock.json. TypeScript is a transitive dependency, not a direct one.",
   "private": true,
   "license": "MIT",
   "devDependencies": {

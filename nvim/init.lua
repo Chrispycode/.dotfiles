@@ -58,7 +58,7 @@ require('plugins.snacks')
 require('plugins.mini')
 require('plugins.treesitter')
 require('plugins.view')
-require('plugins.extra')
+if vim.api.nvim_get_runtime_file('lua/plugins/extra.lua', false)[1] then require('plugins.extra') end
 require('plugins.lsp')
 require('plugins.cmp')
 

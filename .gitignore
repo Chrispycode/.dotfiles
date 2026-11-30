@@ -10,6 +10,9 @@ nvim/spell/*.*.add.spl
 nvim/spell/*.*.spl
 nvim/spell/*.*.sug
 nvim/node_modules
+nvim/.bundle/
+/Gemfile.lock
+!/mise.toml
 bash/fzf-tab-completion
 zsh/fzf-tab
 zsh/zsh-autosuggestions

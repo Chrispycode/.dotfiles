@@ -1,271 +1,82 @@
--- Unified package manager: npm LSP deps + nvim plugins (vim.pack).
--- Commands: :Pkg            (menu, also bound to <leader>ln)
-local M = {}
-
--- ---------------------------------------------------------------------------
--- Output helpers
--- ---------------------------------------------------------------------------
-
-local function show_output(title, text)
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(text, '\n', { plain = true }))
-	vim.bo[buf].bufhidden = 'wipe'
-	vim.bo[buf].filetype = 'log'
-	vim.bo[buf].modifiable = false
-
-	local w = math.floor(vim.o.columns * 0.8)
-	local h = math.floor(vim.o.lines * 0.8)
-	vim.api.nvim_open_win(buf, true, {
-		relative = 'editor',
-		width = w,
-		height = h,
-		col = math.floor((vim.o.columns - w) / 2),
-		row = math.floor((vim.o.lines - h) / 2),
-		border = 'rounded',
-		title = ' ' .. title .. ' ',
-		title_pos = 'center',
-	})
-	vim.keymap.set('n', 'q', '<cmd>close<cr>', { buffer = buf, silent = true })
-end
-
-local function input_then(prompt, fn)
-	vim.ui.input({ prompt = prompt }, function(v)
-		if v and v ~= '' then fn(v) end
-	end)
-end
-
--- ---------------------------------------------------------------------------
--- Generic command runner
--- ---------------------------------------------------------------------------
-
-local function run(cmd, args, opts)
-	opts = opts or {}
-	local label = cmd .. ' ' .. table.concat(args, ' ')
-	vim.notify('󰇚 ' .. label, vim.log.levels.INFO)
-	vim.system(vim.list_extend({ cmd }, args), {
-		cwd = opts.cwd or vim.fn.stdpath('config'),
-		env = opts.env,
-		text = true,
-	}, function(obj)
-		vim.schedule(function()
-			local output = (obj.stdout or '') .. (obj.stderr or '')
-			if output == '' then output = '(no output)' end
-			show_output(label .. '  [exit ' .. obj.code .. ']', output)
-		end)
-	end)
-end
-
--- ---------------------------------------------------------------------------
--- npm source
--- ---------------------------------------------------------------------------
-
-local function npm(args) run('npm', args) end
-
--- ---------------------------------------------------------------------------
--- bundle source (only enabled if GLOBAL_GEMFILE is set)
--- ---------------------------------------------------------------------------
-
-local global_gemfile = vim.env.GLOBAL_GEMFILE
-local function bundle(args)
-	run('bundle', args, {
-		cwd = vim.fn.fnamemodify(global_gemfile, ':h'),
-		env = { BUNDLE_GEMFILE = global_gemfile },
-	})
-end
-
--- ---------------------------------------------------------------------------
--- Plugins source (vim.pack)
--- ---------------------------------------------------------------------------
-
-local function plugin_names()
-	local names = {}
-	for _, p in ipairs(vim.pack.get()) do
-		table.insert(names, p.spec.name or p.spec.src)
-	end
-	table.sort(names)
-	return names
-end
-
-local function plugins_list()
-	local list = vim.pack.get()
-	local lines = { string.format('%d plugins installed', #list), '' }
-	for _, p in ipairs(list) do
-		local name = p.spec.name or p.spec.src or '?'
-		local active = p.active and '●' or '○'
-		table.insert(lines, string.format('  %s %-40s %s', active, name, p.spec.src or ''))
-	end
-	show_output('Installed plugins', table.concat(lines, '\n'))
-end
-
-local function plugins_pick(prompt, fn)
-	vim.ui.select(plugin_names(), { prompt = prompt }, function(n) if n then fn(n) end end)
-end
-
--- ---------------------------------------------------------------------------
--- Action registry (flat list)
--- ---------------------------------------------------------------------------
-
-local has_bundle = global_gemfile and global_gemfile ~= ''
-
--- Run multiple jobs concurrently, rendering live status into one floating buffer.
--- A job is either:
---   { name = 'npm update', cmd = 'npm', args = { 'update' }, cwd = …, env = … }
---   { name = 'plugins',    fn  = function() vim.pack.update() end, note = '…' }
-local function run_all(title, jobs)
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.bo[buf].bufhidden = 'wipe'
-	vim.bo[buf].filetype = 'log'
-
-	local w = math.floor(vim.o.columns * 0.8)
-	local h = math.floor(vim.o.lines * 0.8)
-	local win = vim.api.nvim_open_win(buf, true, {
-		relative = 'editor',
-		width = w,
-		height = h,
-		col = math.floor((vim.o.columns - w) / 2),
-		row = math.floor((vim.o.lines - h) / 2),
-		border = 'rounded',
-		title = ' ' .. title .. ' ',
-		title_pos = 'center',
-	})
-	vim.keymap.set('n', 'q', '<cmd>close<cr>', { buffer = buf, silent = true })
-
-	local state = {}
-	for i, job in ipairs(jobs) do
-		state[i] = { name = job.name, status = 'running', output = '' }
-	end
-
-	local icons = { running = '⏳', done = '✓', failed = '✗', info = 'ℹ' }
-
-	local function render()
-		if not vim.api.nvim_buf_is_valid(buf) then return end
-		local running = 0
-		for _, s in ipairs(state) do
-			if s.status == 'running' then running = running + 1 end
-		end
-		local header = running > 0
-			and string.format('%d/%d still running…', running, #state)
-			or string.format('all %d done', #state)
-		local lines = { header, '' }
-		for _, s in ipairs(state) do
-			table.insert(lines, string.format('%s %s', icons[s.status], s.name))
-			if s.output ~= '' then
-				for _, l in ipairs(vim.split(s.output, '\n', { plain = true })) do
-					table.insert(lines, '    ' .. l)
-				end
-			end
-			table.insert(lines, '')
-		end
-		vim.bo[buf].modifiable = true
-		vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-		vim.bo[buf].modifiable = false
-		if vim.api.nvim_win_is_valid(win) then
-			vim.api.nvim_win_set_config(win, {
-				title = ' ' .. title .. (running > 0 and ' (running)' or ' (done)') .. ' ',
-			})
-		end
-	end
-
-	render()
-
-	for i, job in ipairs(jobs) do
-		if job.fn then
-			job.fn()
-			state[i].status = 'info'
-			state[i].output = job.note or ''
-			render()
-		else
-			vim.system(vim.list_extend({ job.cmd }, job.args), {
-				cwd = job.cwd,
-				env = job.env,
-				text = true,
-			}, function(obj)
-				vim.schedule(function()
-					state[i].status = obj.code == 0 and 'done' or 'failed'
-					local out = ((obj.stdout or '') .. (obj.stderr or '')):gsub('%s+$', '')
-					state[i].output = out ~= '' and out or '(no output)'
-					render()
-				end)
-			end)
-		end
-	end
-end
-
-local function bundle_job(name, args)
-	return {
-		name = name,
-		cmd = 'bundle',
-		args = args,
-		cwd = vim.fn.fnamemodify(global_gemfile, ':h'),
-		env = { BUNDLE_GEMFILE = global_gemfile },
-	}
-end
-
-local function update_all()
-	local jobs = {
-		{ name = 'plugins update', fn = function() vim.pack.update() end,
-		  note = '(see vim.pack confirm window)' },
-		{ name = 'npm update', cmd = 'npm', args = { 'update' },
-		  cwd = vim.fn.stdpath('config') },
-	}
-	if has_bundle then table.insert(jobs, bundle_job('bundle update', { 'update' })) end
-	run_all('Update all', jobs)
-end
-
-local function audit_all()
-	local jobs = {
-		{ name = 'npm audit', cmd = 'npm', args = { 'audit' },
-		  cwd = vim.fn.stdpath('config') },
-	}
-	if has_bundle then
-		if vim.fn.executable('bundle-audit') == 1 then
-			table.insert(jobs, bundle_job('bundle-audit check', { 'audit', 'check', '--update' }))
-		else
-			table.insert(jobs, bundle_job('bundle outdated (install bundler-audit for CVE checks)',
-				{ 'outdated' }))
-		end
-	end
-	run_all('Audit all', jobs)
-end
-
+local api = vim.api
+local root = vim.fs.dirname(assert(vim.uv.fs_realpath(vim.fn.stdpath('config'))))
 local actions = {
-	-- combined
-	{ label = 'all: Update all',         fn = update_all },
-	{ label = 'all: Audit all',          fn = audit_all },
-
-	-- npm
-	{ label = 'npm: List installed',     fn = function() npm({ 'ls', '--depth=0' }) end },
-	{ label = 'npm: Show outdated',      fn = function() npm({ 'outdated' }) end },
-	{ label = 'npm: Update (dry run)',   fn = function() npm({ 'update', '--dry-run' }) end },
-	{ label = 'npm: Update all',         fn = function() npm({ 'update' }) end },
-	{ label = 'npm: Install…',           fn = function() input_then('Install: ', function(n) npm({ 'install', '--save-dev', n }) end) end },
-	{ label = 'npm: Uninstall…',         fn = function() input_then('Uninstall: ', function(n) npm({ 'uninstall', n }) end) end },
-
-	-- plugins (vim.pack)
-	{ label = 'plugins: List installed', fn = plugins_list },
-	{ label = 'plugins: Update all',     fn = function() vim.pack.update() end },
-	{ label = 'plugins: Update one…',    fn = function() plugins_pick('Update: ', function(n) vim.pack.update({ n }) end) end },
-	{ label = 'plugins: Delete…',        fn = function() plugins_pick('Delete: ', function(n) vim.pack.del({ n }) end) end },
+	{ label = 'Check language servers', task = 'nvim:check' },
+	{ label = 'Install editor dependencies', task = 'nvim:install' },
+	{ label = 'Review Neovim plugin updates' },
 }
 
--- bundle (only available when $GLOBAL_GEMFILE is set)
-if has_bundle then
-	vim.list_extend(actions, {
-		{ label = 'bundle: List installed', fn = function() bundle({ 'list' }) end },
-		{ label = 'bundle: Show outdated',  fn = function() bundle({ 'outdated' }) end },
-		{ label = 'bundle: Update all',     fn = function() bundle({ 'update' }) end },
-		{ label = 'bundle: Install',        fn = function() bundle({ 'install' }) end },
+local function run(action)
+	local mise = vim.fn.exepath('mise')
+	if mise == '' then mise = vim.fn.expand('~/.local/bin/mise') end
+	if vim.fn.executable(mise) ~= 1 then return vim.notify('mise not found', vim.log.levels.ERROR) end
+
+	local width = math.max(1, math.min(100, vim.o.columns - 4))
+	local height = math.max(1, math.min(24, vim.o.lines - 6))
+	local buf = api.nvim_create_buf(false, true)
+	local win = api.nvim_open_win(buf, true, {
+		relative = 'editor', style = 'minimal', border = 'rounded',
+		width = width, height = height,
+		col = math.floor((vim.o.columns - width) / 2) - 1,
+		row = math.floor((vim.o.lines - height) / 2) - 1,
+		title = ' ' .. action.label .. ' ', title_pos = 'center',
+		footer = ' Running · q to hide ', footer_pos = 'right',
 	})
+	-- Hiding the log must not terminate an install halfway through.
+	vim.bo[buf].bufhidden = 'hide'
+	for _, key in ipairs({ 'q', '<Esc>' }) do
+		vim.keymap.set('n', key, function() api.nvim_win_close(win, true) end, { buffer = buf, nowait = true })
+	end
+	vim.fn.jobstart({ mise, 'run', action.task }, {
+		cwd = root, term = true,
+		on_exit = vim.schedule_wrap(function(_, code)
+			local status = code == 0 and 'Done' or ('Failed (exit %d)'):format(code)
+			if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
+				vim.bo[buf].bufhidden = 'wipe'
+				api.nvim_win_set_config(win, { footer = ' ' .. status .. ' · q to close ' })
+			else
+				if api.nvim_buf_is_valid(buf) then api.nvim_buf_delete(buf, { force = true }) end
+				vim.notify(action.label .. ': ' .. status, code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
+			end
+		end),
+	})
+	vim.cmd.stopinsert()
 end
 
-function M.menu()
+local function menu()
 	vim.ui.select(actions, {
-		prompt = 'Package manager:',
-		format_item = function(i) return i.label end,
-	}, function(c) if c then c.fn() end end)
+		prompt = 'Editor packages', format_item = function(action) return action.label end,
+	}, function(action)
+		if not action then return end
+		if action.task then run(action) else vim.pack.update() end
+	end)
 end
 
-vim.api.nvim_create_user_command('Pkg', M.menu, { desc = 'Package manager (npm + plugins)' })
-vim.keymap.set('n', '<leader>lp', M.menu, { desc = '[L]SP/Pkg [P]ackage manager' })
+-- Called by the mise task in a clean headless Neovim, not the user's session.
+local function check()
+	assert(vim.uv.fs_realpath(vim.fn.stdpath('config')) == vim.uv.cwd() .. '/nvim',
+		'Neovim config must be linked to this checkout\'s nvim directory')
+	local servers = dofile(root .. '/nvim/lua/plugins/lsp.lua')
+	local workspace = vim.fn.tempname()
+	vim.fn.mkdir(workspace, 'p')
+	local failed = {}
+	for _, name in ipairs(servers) do
+		local config = vim.tbl_extend('force', vim.lsp.config[name], { root_dir = workspace, name = name })
+		local ok, id = pcall(vim.lsp.start, config, { attach = false })
+		local client = ok and id and vim.lsp.get_client_by_id(id)
+		if client then vim.wait(15000, function() return client.initialized or client:is_stopped() end) end
+		if client and client.initialized then
+			print('OK: ' .. name)
+		else
+			table.insert(failed, name)
+		end
+		if client then client:stop(true) end
+	end
+	vim.fn.delete(workspace, 'rf')
+	assert(#failed == 0, 'Failed to initialize: ' .. table.concat(failed, ', ') .. '; see :LspLog')
+end
 
-return M
+api.nvim_create_user_command('Pkg', menu, { desc = 'Manage editor packages' })
+vim.keymap.set('n', '<leader>lp', menu, { desc = '[L]SP/[P]ackages' })
+
+return { check = check }

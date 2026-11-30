@@ -88,9 +88,6 @@ echo "Setting up scripts..."
 mkdir -p "$HOME/.local/bin"
 # Scripts are added to PATH via sh/default.sh
 
-# Link Gemfile
-ln -fs "$HOME/.dotfiles/Gemfile" "$HOME/Gemfile"
-
 # Setup Karabiner-Elements
 echo "Setting up Karabiner-Elements..."
 mkdir -p "$HOME/.config/karabiner"

@@ -1,0 +1,31 @@
+[tools]
+node = "26.13.1"
+ruby = "4.0.10"
+"aqua:LuaLS/lua-language-server" = "3.19.2"
+
+# An editor task must not clean up older toolchains used by other projects.
+[settings.upgrade]
+auto_prune = false
+
+[settings.ruby]
+compile = false
+
+[tasks."nvim:install"]
+description = "Install editor dependencies"
+dir = "{{config_root}}"
+run = '''
+set -e
+(cd nvim && npm ci --include=dev)
+BUNDLE_GEMFILE="$PWD/Gemfile" BUNDLE_PATH="$PWD/nvim/.bundle" bundle install
+'''
+
+[tasks."nvim:check"]
+description = "Smoke-test the configured language servers from headless Neovim"
+dir = "{{config_root}}"
+run = '''
+set -e
+BUNDLE_GEMFILE="$PWD/Gemfile" BUNDLE_PATH="$PWD/nvim/.bundle" BUNDLE_FROZEN=true bundle exec ruby-lsp --version
+nvim --clean --headless -i NONE -l - <<'LUA'
+dofile('nvim/lua/pkg.lua').check()
+LUA
+'''
