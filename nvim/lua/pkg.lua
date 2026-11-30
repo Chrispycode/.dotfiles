@@ -6,44 +6,78 @@ local actions = {
 	{ label = 'Review Neovim plugin updates' },
 }
 
-local function run(action)
-	local mise = vim.fn.exepath('mise')
-	if mise == '' then mise = vim.fn.expand('~/.local/bin/mise') end
-	if vim.fn.executable(mise) ~= 1 then return vim.notify('mise not found', vim.log.levels.ERROR) end
+local active
 
+local function show(job)
+	if job.win and api.nvim_win_is_valid(job.win) and api.nvim_win_get_buf(job.win) == job.buf then
+		api.nvim_set_current_win(job.win)
+		return
+	end
 	local width = math.max(1, math.min(100, vim.o.columns - 4))
 	local height = math.max(1, math.min(24, vim.o.lines - 6))
-	local buf = api.nvim_create_buf(false, true)
-	local win = api.nvim_open_win(buf, true, {
+	job.win = api.nvim_open_win(job.buf, true, {
 		relative = 'editor', style = 'minimal', border = 'rounded',
 		width = width, height = height,
 		col = math.floor((vim.o.columns - width) / 2) - 1,
 		row = math.floor((vim.o.lines - height) / 2) - 1,
-		title = ' ' .. action.label .. ' ', title_pos = 'center',
-		footer = ' Running · q to hide ', footer_pos = 'right',
+		title = ' ' .. job.label .. ' ', title_pos = 'center',
+		footer = job.footer, footer_pos = 'right',
 	})
-	-- Hiding the log must not terminate an install halfway through.
+end
+
+local function run(action)
+	if active and api.nvim_buf_is_valid(active.buf) then return show(active) end
+	local mise = vim.fn.exepath('mise')
+	if mise == '' then mise = vim.fn.expand('~/.local/bin/mise') end
+	if vim.fn.executable(mise) ~= 1 then return vim.notify('mise not found', vim.log.levels.ERROR) end
+
+	local buf = api.nvim_create_buf(false, true)
+	local job = { buf = buf, label = action.label, footer = ' Running · following output ' }
+	active = job
 	vim.bo[buf].bufhidden = 'hide'
-	for _, key in ipairs({ 'q', '<Esc>' }) do
-		vim.keymap.set('n', key, function() api.nvim_win_close(win, true) end, { buffer = buf, nowait = true })
+	show(job)
+	local function follow()
+		if api.nvim_win_is_valid(job.win) and api.nvim_win_get_buf(job.win) == buf then
+			api.nvim_win_set_cursor(job.win, { api.nvim_buf_line_count(buf), 0 })
+		end
 	end
-	vim.fn.jobstart({ mise, 'run', action.task }, {
+	for _, key in ipairs({ 'q', '<Esc>' }) do
+		vim.keymap.set('n', key, function()
+			if job.done then api.nvim_win_close(job.win, true) end
+		end, { buffer = buf, nowait = true })
+	end
+	local id = vim.fn.jobstart({ mise, 'run', action.task }, {
 		cwd = root, term = true,
 		on_exit = vim.schedule_wrap(function(_, code)
 			local status = code == 0 and 'Done' or ('Failed (exit %d)'):format(code)
-			if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
-				vim.bo[buf].bufhidden = 'wipe'
-				api.nvim_win_set_config(win, { footer = ' ' .. status .. ' · q to close ' })
+			job.done = true
+			job.footer = ' ' .. status .. ' · q to close '
+			if not api.nvim_buf_is_valid(buf) then return end
+			vim.bo[buf].bufhidden = 'wipe'
+			if api.nvim_win_is_valid(job.win) and api.nvim_win_get_buf(job.win) == buf then
+				follow()
+				api.nvim_win_set_config(job.win, { footer = job.footer })
 			else
-				if api.nvim_buf_is_valid(buf) then api.nvim_buf_delete(buf, { force = true }) end
-				vim.notify(action.label .. ': ' .. status, code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
+				vim.notify(job.label .. ': ' .. status .. ' — :Pkg to view the log')
 			end
 		end),
 	})
+	if id <= 0 then
+		active = nil
+		api.nvim_buf_delete(buf, { force = true })
+		return vim.notify('Could not start mise', vim.log.levels.ERROR)
+	end
+	local function tick()
+		if job.done or not api.nvim_buf_is_valid(buf) then return end
+		follow()
+		vim.defer_fn(tick, 100)
+	end
+	tick()
 	vim.cmd.stopinsert()
 end
 
 local function menu()
+	if active and api.nvim_buf_is_valid(active.buf) then return show(active) end
 	vim.ui.select(actions, {
 		prompt = 'Editor packages', format_item = function(action) return action.label end,
 	}, function(action)

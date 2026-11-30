@@ -48,7 +48,7 @@ vim.api.nvim_create_autocmd('VimEnter', {
 package.preload['lazy.stats'] = function()
 	return {
 		stats = function()
-			local plugins = vim.pack.get()
+			local plugins = vim.pack.get(nil, { info = false })
 			return { startuptime = startup_ms, loaded = #plugins, count = #plugins }
 		end,
 	}

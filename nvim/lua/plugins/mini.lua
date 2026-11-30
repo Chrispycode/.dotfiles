@@ -46,7 +46,15 @@ end
 
 local function apply_base16_palette(next_gui)
 	gui = next_gui
-	require('mini.base16').setup({ palette = gui, use_cterm = cterm })
+	require('mini.base16').setup({
+		palette = gui,
+		use_cterm = cterm,
+		plugins = {
+			default = false,
+			['nvim-mini/mini.nvim'] = true,
+			['OXY2DEV/markview.nvim'] = true,
+		},
+	})
 
 	-- Keep the editor area transparent so the terminal background shows through,
 	-- while leaving mini.base16's statusline colors intact.
@@ -243,7 +251,10 @@ statusline.setup({
 
 -- Keymap stubs that lazily require the module on first use
 vim.keymap.set('n', '<leader>o', function()
-	require('mini.files').open(vim.api.nvim_buf_get_name(0))
+	local files = require('mini.files')
+	if not _G.MiniFiles then files.setup({ options = { use_as_default_explorer = false } }) end
+	local path = vim.api.nvim_buf_get_name(0)
+	files.open(vim.uv.fs_stat(path) and path or nil)
 end, { desc = 'MiniFiles' })
 
 vim.keymap.set('n', '<leader>lh', function()
