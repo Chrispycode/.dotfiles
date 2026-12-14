@@ -53,7 +53,13 @@ local function active_statusline()
 	local diff = statusline.section_diff({ trunc_width = 75 })
 	local diagnostics = statusline.section_diagnostics({ trunc_width = 75 })
 	local filename = statusline.section_filename({ trunc_width = 140 })
-	local unsaved = vim.fn.getbufinfo({ bufmodified = 1 })[1] and '🚨' or ''
+	local unsaved = ''
+	for _, buf in ipairs(vim.fn.getbufinfo({ buflisted = 1, bufmodified = 1 })) do
+		if vim.bo[buf.bufnr].buftype == '' then
+			unsaved = '🚨'
+			break
+		end
+	end
 	local lsp = statusline.section_lsp({ trunc_width = 75 })
 	local fileinfo = statusline.section_fileinfo({ trunc_width = 120 })
 	local search = statusline.section_searchcount({ trunc_width = 75 })

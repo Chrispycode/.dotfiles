@@ -122,28 +122,24 @@ map('<leader>sw', function() Snacks.picker.grep_word() end, 'Visual selection or
 
 -- search in arbitrary directory
 map('<leader>si', function()
-	local find_cmd = "find . -type d -not -path '*/\\.*'"
-	local dirs = {}
-	local handle = io.popen(find_cmd)
-	if handle then
-		for entry in handle:lines() do
-			local d = entry:gsub("^%./", "")
-			if d ~= "" then table.insert(dirs, d) end
-		end
-		handle:close()
-	end
-	vim.ui.select(dirs, {
-		prompt = "Select directory to search:",
-		format_item = function(item) return item end,
-	}, function(choice)
-		if not choice then return end
-		local dir = vim.fn.fnamemodify(choice, ":p")
-		if vim.fn.isdirectory(dir) == 1 then
-			Snacks.picker.grep({ cwd = dir })
-		else
-			vim.notify("Invalid directory: " .. dir, vim.log.levels.ERROR)
-		end
-	end)
+	local cwd = vim.fn.getcwd()
+	local cmd = { 'find', '.', '-path', '*/.*', '-prune', '-o', '-type', 'd', '-print0' }
+	vim.system(cmd, { cwd = cwd }, vim.schedule_wrap(function(result)
+		if result.code ~= 0 then return vim.notify(vim.trim(result.stderr), vim.log.levels.ERROR) end
+		local dirs = vim.split(result.stdout, '\0', { plain = true, trimempty = true })
+		vim.ui.select(dirs, {
+			prompt = 'Select directory to search:',
+			format_item = function(item) return (item:gsub('^%./', '')) end,
+		}, function(choice)
+			if not choice then return end
+			local dir = vim.fs.normalize(vim.fs.joinpath(cwd, choice))
+			if vim.fn.isdirectory(dir) == 1 then
+				Snacks.picker.grep({ cwd = dir })
+			else
+				vim.notify('Invalid directory: ' .. dir, vim.log.levels.ERROR)
+			end
+		end)
+	end))
 end, 'Search in Directory')
 
 map('<leader>ic', function() Snacks.picker.icons() end, 'icons')
@@ -184,12 +180,20 @@ map('<leader>k',  function() Snacks.explorer() end, 'File Explorer')
 map('<leader>lb', function() Snacks.dashboard.open() end, 'Dash[b]oard')
 map('<leader>lz', function() Snacks.zen() end, 'ZenMode')
 map('<leader>ls', function() Snacks.picker.spelling() end, 'Spelling')
-map('<leader>lj', ':%!jq .<cr>', 'Pretty json')
+map('<leader>lj', function()
+	local buf = vim.api.nvim_get_current_buf()
+	local input = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+	local ok, process = pcall(vim.system, { 'jq', '.' }, { stdin = input, text = true })
+	if not ok then return vim.notify(tostring(process), vim.log.levels.ERROR) end
+	local result = process:wait()
+	if result.code ~= 0 then return vim.notify(vim.trim(result.stderr), vim.log.levels.ERROR) end
+	local lines = vim.split(result.stdout:gsub('\n$', ''), '\n', { plain = true })
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+end, 'Pretty JSON')
 map('<leader>tn', '<cmd>tabnew<cr>', 'new Tab')
 map('<leader>nt', '<cmd>term<cr>', 'new Terminal')
 map('<leader>lw', ':set wrap linebreak breakindent showbreak=<cr>', 'Toggle Wrap')
 map('<leader>fl', ':setlocal foldlevel=', 'Set specific foldlevel')
-map('<Esc>',      '<cmd>nohlsearch<CR>', 'cancel search')
 map('<leader>q',  function() vim.diagnostic.setloclist() end, 'Open diagnostic [Q]uickfix list')
 map('<C-h>', '<C-w><C-h>', 'Move focus to the left window')
 map('<C-l>', '<C-w><C-l>', 'Move focus to the right window')

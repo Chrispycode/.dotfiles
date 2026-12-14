@@ -15,6 +15,9 @@ require('treesitter-context').setup({ multiwindow = true })
  }
 require('nvim-treesitter').install(parsers)
 local function treesitter_try_attach(buf, language)
+	-- Parser installation may finish after the buffer was closed or repurposed.
+	if not vim.api.nvim_buf_is_loaded(buf) then return end
+	if vim.treesitter.language.get_lang(vim.bo[buf].filetype) ~= language then return end
 	if not vim.treesitter.language.add(language) then return end
 	vim.treesitter.start(buf, language)
 
@@ -23,7 +26,7 @@ local function treesitter_try_attach(buf, language)
 	local has_indent_query = vim.treesitter.query.get(language, 'indents') ~= nil
 
 	-- Enable treesitter based indentation
-	if has_indent_query then vim.bo.indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()" end
+	if has_indent_query then vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()" end
 end
 
 local available_parsers = require('nvim-treesitter').get_available()

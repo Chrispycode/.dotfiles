@@ -78,6 +78,12 @@ local function apply(colors)
 		api.nvim_set_hl(0, name, hl)
 	end
 
+	local match = mix(p.base00, p.base0D, 0.28)
+	local current = mix(p.base00, p.base0D, 0.57)
+	api.nvim_set_hl(0, 'Search', { fg = ink(match), bg = match })
+	api.nvim_set_hl(0, 'CurSearch', { fg = ink(current), bg = current, bold = true })
+	api.nvim_set_hl(0, 'IncSearch', { link = 'CurSearch' })
+
 	local selection = mix(p.base00, p.base0D, 0.42)
 	api.nvim_set_hl(0, 'Visual', { fg = ink(selection), bg = selection, ctermfg = ansi.base00, ctermbg = ansi.base0D })
 	api.nvim_set_hl(0, 'PmenuSel', { link = 'Visual' })

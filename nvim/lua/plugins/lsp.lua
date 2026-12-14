@@ -25,6 +25,31 @@ end
 
 vim.diagnostic.config { virtual_text = false }
 
+local highlight_group = vim.api.nvim_create_augroup('user-lsp-highlight', { clear = true })
+local highlight_method = vim.lsp.protocol.Methods.textDocument_documentHighlight
+
+local function setup_highlights(buf)
+	local opts = { group = highlight_group, buffer = buf }
+	if #vim.api.nvim_get_autocmds(opts) > 0 then return end
+	vim.api.nvim_create_autocmd({ 'CursorHold', 'CursorHoldI' }, {
+		group = highlight_group, buffer = buf, callback = vim.lsp.buf.document_highlight,
+	})
+	vim.api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI' }, {
+		group = highlight_group, buffer = buf, callback = vim.lsp.buf.clear_references,
+	})
+	vim.api.nvim_create_autocmd('LspDetach', {
+		group = highlight_group, buffer = buf,
+		callback = function(event)
+			-- LspDetach runs before the departing client is removed.
+			for _, client in ipairs(vim.lsp.get_clients { bufnr = buf, method = highlight_method }) do
+				if client.id ~= event.data.client_id then return end
+			end
+			vim.api.nvim_buf_call(buf, vim.lsp.buf.clear_references)
+			vim.api.nvim_clear_autocmds(opts)
+		end,
+	})
+end
+
 -- LspAttach: keymaps, highlights, document colors, inlay hints, format
 vim.api.nvim_create_autocmd('LspAttach', {
 	group = vim.api.nvim_create_augroup('user-lsp-attach', { clear = true }),
@@ -40,26 +65,7 @@ vim.api.nvim_create_autocmd('LspAttach', {
 		local client = vim.lsp.get_client_by_id(event.data.client_id)
 		if not client then return end
 
-		if client:supports_method(vim.lsp.protocol.Methods.textDocument_documentHighlight, event.buf) then
-			local highlight_augroup = vim.api.nvim_create_augroup('user-lsp-highlight', { clear = false })
-			vim.api.nvim_create_autocmd({ 'CursorHold', 'CursorHoldI' }, {
-				buffer = event.buf,
-				group = highlight_augroup,
-				callback = vim.lsp.buf.document_highlight,
-			})
-			vim.api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI' }, {
-				buffer = event.buf,
-				group = highlight_augroup,
-				callback = vim.lsp.buf.clear_references,
-			})
-			vim.api.nvim_create_autocmd('LspDetach', {
-				group = vim.api.nvim_create_augroup('user-lsp-detach', { clear = true }),
-				callback = function(event2)
-					vim.lsp.buf.clear_references()
-					vim.api.nvim_clear_autocmds { group = 'user-lsp-highlight', buffer = event2.buf }
-				end,
-			})
-		end
+		if client:supports_method(highlight_method, event.buf) then setup_highlights(event.buf) end
 
 		if client:supports_method(vim.lsp.protocol.Methods.textDocument_documentColor, event.buf) then
 			vim.lsp.document_color.enable(true, { bufnr = event.buf })
@@ -67,7 +73,8 @@ vim.api.nvim_create_autocmd('LspAttach', {
 
 		if client:supports_method(vim.lsp.protocol.Methods.textDocument_inlayHint, event.buf) then
 			map('<leader>th', function()
-				vim.lsp.inlay_hint.enable(not vim.lsp.inlay_hint.is_enabled { bufnr = event.buf })
+				local filter = { bufnr = event.buf }
+				vim.lsp.inlay_hint.enable(not vim.lsp.inlay_hint.is_enabled(filter), filter)
 			end, '[T]oggle Inlay [H]ints')
 		end
 	end,

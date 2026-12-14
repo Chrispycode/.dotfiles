@@ -79,7 +79,17 @@ local function last_session()
 	vim.cmd('connect ' .. vim.fn.fnameescape(socket))
 end
 
-local function connect_or_start_session(dir, name)
+local function open_on_server(socket, path)
+	local cmd = { cmd = 'edit', args = { path }, magic = { file = false, bar = false } }
+	if socket == vim.v.servername then return vim.api.nvim_cmd(cmd, {}) end
+	local channel = vim.fn.sockconnect('pipe', socket, { rpc = true })
+	if channel <= 0 then error('Cannot connect to ' .. socket) end
+	local ok, err = pcall(vim.rpcrequest, channel, 'nvim_cmd', cmd, vim.empty_dict())
+	vim.fn.chanclose(channel)
+	if not ok then error(err, 0) end
+end
+
+local function connect_or_start_session(dir, name, file)
 	dir = vim.fn.fnamemodify(vim.fn.expand(dir), ':p')
 	name = name:gsub('%.', '_'):gsub('[^%w_-]', '_')
 	local socket = nvim_server_socket(name)
@@ -103,6 +113,14 @@ local function connect_or_start_session(dir, name)
 		end
 	end
 
+	if file then
+		local ok, err = pcall(open_on_server, socket, vim.fs.joinpath(dir, file))
+		if not ok then
+			vim.notify('Could not open ' .. file .. ': ' .. tostring(err), vim.log.levels.ERROR)
+			return
+		end
+	end
+	if socket == vim.v.servername then return end
 	vim.fn.writefile({ vim.v.servername }, vim.fn.stdpath('state') .. '/previous-server')
 	vim.fn.writefile({ socket }, vim.fn.stdpath('state') .. '/last-server')
 	vim.cmd('connect ' .. vim.fn.fnameescape(socket))
@@ -127,10 +145,7 @@ local function new_session()
 	local items = project_items()
 	local function select_item(item)
 		if not item then return end
-		connect_or_start_session(item.dir, item.name)
-		if item.file then
-			vim.schedule(function() vim.cmd('edit ' .. vim.fn.fnameescape(item.dir .. '/' .. item.file)) end)
-		end
+		connect_or_start_session(item.dir, item.name, item.file)
 	end
 
 	vim.ui.select(items, {

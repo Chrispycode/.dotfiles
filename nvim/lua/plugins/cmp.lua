@@ -41,9 +41,4 @@ vim.keymap.set('i', '<CR>', function()
 	return '<CR>'
 end, { expr = true, replace_keycodes = true, desc = 'Completion: confirm / newline' })
 
--- <C-e>: cancel popup (blink default)
-vim.keymap.set('i', '<C-e>', function()
-	return vim.fn.pumvisible() == 1 and '<C-e>' or '<C-e>'
-end, { expr = true, replace_keycodes = true, desc = 'Completion: cancel' })
-
 return {}

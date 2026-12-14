@@ -136,8 +136,6 @@ local function start(pat, align, text)
 	vim.b.mc_pattern = pat
 	vim.b.mc_text = text
 	vim.fn.setreg('/', pat)
-	vim.o.hlsearch = false -- the per-cursor selections are the feedback;
-	                       -- hl-Search would cover them
 	return align_primary(pat, align)
 end
 
@@ -161,7 +159,7 @@ local function match_list(pat)
 		local m = { { s[1], s[2] - 1 }, e[1] ~= 0 and { e[1], e[2] - 1 } or { s[1], s[2] - 1 } }
 		matches[#matches + 1] = m
 		vim.fn.setpos('.', { 0, m[2][1], m[2][2] + 1, 0 })
-		s = vim.fn.searchpos(pat, 'cW')
+		s = vim.fn.searchpos(pat, 'W')
 	end
 	vim.fn.winrestview(view)
 	return matches
@@ -285,7 +283,7 @@ end
 -- starts, where 'i' inserts. Text objects (iw, i(, …) are sacrificed while a
 -- session is active, like in vim-visual-multi.
 local function insert_from_extend(append)
-	if vim.api.nvim__mcursor_cascading() then
+	if vim.v.cascading then
 		return -- replayed at a cursor by the insert cascade: ignore
 	end
 	if append then
@@ -314,56 +312,53 @@ end
 -- built-in text-object prefixes (iw, i(, …) and plugins mapping them
 -- (mini.ai) are unaffected outside a session. Pre-existing mappings are
 -- saved before and restored after the session.
-local saved_insert_maps = nil
+local saved_insert_maps = {}
+local saved_hlsearch
+
+local function release_session(buf)
+	saved_insert_maps[buf] = nil
+	if not next(saved_insert_maps) and saved_hlsearch ~= nil then
+		vim.o.hlsearch = saved_hlsearch
+		saved_hlsearch = nil
+	end
+end
+
+vim.api.nvim_create_autocmd('BufWipeout', {
+	callback = function(event) release_session(event.buf) end,
+})
 
 set_insert_maps = function()
-	if not saved_insert_maps then
-		saved_insert_maps = {}
+	local buf = vim.api.nvim_get_current_buf()
+	if not saved_insert_maps[buf] then
+		-- Search highlights would cover selections. The option is shared by all buffers.
+		if not next(saved_insert_maps) then
+			saved_hlsearch = vim.o.hlsearch
+			vim.o.hlsearch = false
+		end
+		saved_insert_maps[buf] = {}
 		for _, k in ipairs { 'i', 'a' } do
 			local d = vim.fn.maparg(k, 'x', false, true)
-			if not vim.tbl_isempty(d) then
-				saved_insert_maps[k] = d
-			end
+			if d.buffer == 1 then saved_insert_maps[buf][k] = d end
 		end
 	end
 	vim.keymap.set('x', 'i', function()
 		insert_from_extend(false)
-	end, { desc = 'Multicursor: insert at each selection start' })
+	end, { buffer = buf, desc = 'Multicursor: insert at each selection start' })
 	vim.keymap.set('x', 'a', function()
 		insert_from_extend(true)
-	end, { desc = 'Multicursor: insert at each selection end' })
+	end, { buffer = buf, desc = 'Multicursor: insert at each selection end' })
 end
 
 restore_insert_maps = function()
+	local buf = vim.api.nvim_get_current_buf()
+	local saved = saved_insert_maps[buf]
+	if not saved then return end
 	for _, k in ipairs { 'i', 'a' } do
-		pcall(vim.keymap.del, 'x', k)
+		pcall(vim.keymap.del, 'x', k, { buffer = buf })
+		if saved[k] then vim.fn.mapset('x', false, saved[k]) end
 	end
-	for k, d in pairs(saved_insert_maps or {}) do
-		vim.keymap.set('x', k, d.callback or d.rhs, {
-			noremap = d.noremap == 1,
-			silent = d.silent == 1,
-			expr = d.expr == 1,
-			buffer = d.buffer == 1,
-			script = d.script == 1,
-			nowait = d.nowait == 1,
-			desc = d.desc,
-		})
-	end
+	release_session(buf)
 end
-
--- Plugins mapping 'i'/'a' at UIEnter (mini.ai) would override ours mid-
--- session; re-apply ours afterwards.
-vim.api.nvim_create_autocmd('UIEnter', {
-	once = true,
-	group = vim.api.nvim_create_augroup('user-multicursor-maps', { clear = true }),
-	callback = function()
-		vim.schedule(function()
-			if session_active() then
-				set_insert_maps()
-			end
-		end)
-	end,
-})
 
 -- <C-n>/g<C-n> from Normal mode: extend the running session, or start one on
 -- the word under the cursor.
@@ -427,7 +422,7 @@ end, { desc = 'Multicursor: add cursor at every occurrence of the selection' })
 -- dry-run does), so no alignment is needed; an alignment could even jump
 -- backwards to the previous match when the cursor sits just before one.
 local function extend_at_cursor()
-	if vim.api.nvim__mcursor_cascading() then
+	if vim.v.cascading then
 		return -- replayed at a cursor by a cascade: ignore
 	end
 	-- Extend mode: follow mode off (motions extend the per-cursor
@@ -446,7 +441,7 @@ vim.keymap.set('n', '<Tab>', function()
 end, { expr = true, desc = 'Multicursor: switch to extend mode' })
 
 vim.keymap.set('x', '<Tab>', function()
-	if vim.api.nvim__mcursor_cascading() then
+	if vim.v.cascading then
 		return -- replayed at a cursor by an insert cascade: ignore
 	end
 	exit_visual() -- back to cursor mode, keeping cursors and session
@@ -462,6 +457,6 @@ vim.keymap.set('n', '<Esc>', function()
 	if session_active() or #cursors() > 0 then
 		clear()
 	else
-		vim.api.nvim_feedkeys(vim.keycode '<Esc>', 'n', false)
+		vim.cmd.nohlsearch()
 	end
-end, { desc = 'Multicursor: clear cursors' })
+end, { desc = 'Clear multicursors or search highlights' })

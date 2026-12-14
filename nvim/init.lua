@@ -24,7 +24,6 @@ vim.opt.listchars = { tab = '» ', trail = '·', nbsp = '␣' }
 vim.opt.inccommand = 'split'
 vim.opt.scrolloff = 10
 vim.opt.ru = true
-vim.opt_syntax = true
 vim.opt.cursorline = true
 vim.opt.cursorcolumn = true
 vim.opt.tabstop = 2
@@ -33,7 +32,7 @@ vim.opt.relativenumber = true
 vim.opt.laststatus = 2
 vim.opt.spell = true
 vim.opt.spelllang = { 'en', 'de' }
-vim.opt.spelloptions = camel
+vim.opt.spelloptions = 'camel'
 vim.opt.breakindent = true
 vim.opt.formatoptions:remove({ 't' })
 vim.opt.wrap = false
